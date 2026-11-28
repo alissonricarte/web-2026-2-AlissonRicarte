@@ -11,6 +11,7 @@ import { fetchAuthSession, signInWithRedirect, signOut as amplifySignOut } from 
 import { Hub } from "aws-amplify/utils";
 import Chat from "./Chat";
 import Perfil from "./Perfil";
+import DespesasApi from "./DespesasApi";
 
 /* =========================================================
    CONFIGURAÇÃO DO AWS COGNITO
@@ -324,6 +325,7 @@ function App() {
       <AreaLogada
         telaAtiva={tela}
         usuario={usuario}
+        obterToken={obterIdToken}
         despesas={despesas}
         adicionarDespesa={adicionarDespesa}
         removerDespesa={removerDespesa}
@@ -937,6 +939,7 @@ function ConfirmarCadastro({ email, senha, aoConfirmar, voltar }: ConfirmarCadas
 interface AreaLogadaProps {
   telaAtiva: Tela;
   usuario: Usuario;
+  obterToken: () => Promise<string | null>;
   despesas: Despesa[];
   adicionarDespesa: (d: Omit<Despesa, "id">) => void;
   removerDespesa: (id: string) => void;
@@ -953,8 +956,11 @@ const ITENS_MENU: { id: Tela; label: string; icon: string }[] = [
   { id: "perfil", label: "Perfil", icon: "☺" },
 ];
 
-function AreaLogada({ telaAtiva, usuario, despesas, adicionarDespesa, removerDespesa, navegar, sair }: AreaLogadaProps) {
+function AreaLogada({ telaAtiva, usuario, obterToken, despesas, adicionarDespesa, removerDespesa, navegar, sair }: AreaLogadaProps) {
   const [menuAberto, setMenuAberto] = useState(false);
+  // Mantidos temporariamente para compatibilidade com o restante da estrutura antiga.
+  void adicionarDespesa;
+  void removerDespesa;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
@@ -1013,7 +1019,7 @@ function AreaLogada({ telaAtiva, usuario, despesas, adicionarDespesa, removerDes
 
       <main className="mx-auto max-w-7xl px-6 py-10 lg:px-10">
         {telaAtiva === "dashboard" && <PainelDashboard usuario={usuario} despesas={despesas} irParaDespesas={() => navegar("despesas")} />}
-        {telaAtiva === "despesas" && <PaginaDespesas despesas={despesas} adicionarDespesa={adicionarDespesa} removerDespesa={removerDespesa} />}
+        {telaAtiva === "despesas" && <DespesasApi obterToken={obterToken} />}
         {telaAtiva === "metas" && <PaginaSimples titulo="Metas" texto="Defina metas de gasto por categoria e acompanhe se estão sendo cumpridas." />}
         {telaAtiva === "alertas" && <PaginaSimples titulo="Alertas" texto="Veja avisos sobre despesas com variação significativa em relação ao seu histórico." />}
         {telaAtiva === "chat" && <Chat obterToken={obterTokenAcesso} />}
@@ -1327,5 +1333,7 @@ function Feature({ icon, title, text, color }: FeatureProps) {
     </div>
   );
 }
+
+void PaginaDespesas; // componente antigo substituído por DespesasApi.
 
 export default App;
