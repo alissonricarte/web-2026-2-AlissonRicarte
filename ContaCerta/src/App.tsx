@@ -12,6 +12,8 @@ import { Hub } from "aws-amplify/utils";
 import Chat from "./Chat";
 import Perfil from "./Perfil";
 import DespesasApi, { useDespesas, type Despesa } from "./DespesasApi";
+import { PaginaAlertas, PaginaMetas, calcularAlertas, useMetas, type Alerta } from "./MetasAlertas";
+import { nomePeriodo } from "./SeletorMes";
 
 /* =========================================================
    CONFIGURAÇÃO DO AWS COGNITO
@@ -213,6 +215,8 @@ function App() {
   const [tela, setTela] = useState<Tela>("inicio");
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const despesasApi = useDespesas(obterIdToken, !!usuario);
+  const metasApi = useMetas(usuario?.email ?? null);
+  const alertas = calcularAlertas(despesasApi.despesas, metasApi.metas);
   const [carregandoSessao, setCarregandoSessao] = useState(true);
 
   const [pendente, setPendente] = useState<{ email: string; senha: string } | null>(null);
@@ -329,6 +333,8 @@ function App() {
         telaAtiva={tela}
         usuario={usuario}
         despesasApi={despesasApi}
+        metasApi={metasApi}
+        alertas={alertas}
         navegar={irPara}
         sair={fazerLogout}
       />
@@ -982,6 +988,8 @@ interface AreaLogadaProps {
   telaAtiva: Tela;
   usuario: Usuario;
   despesasApi: ReturnType<typeof useDespesas>;
+  metasApi: ReturnType<typeof useMetas>;
+  alertas: Alerta[];
   navegar: (tela: Tela) => void;
   sair: () => void;
 }
@@ -999,6 +1007,8 @@ function AreaLogada({
   telaAtiva,
   usuario,
   despesasApi,
+  metasApi,
+  alertas,
   navegar,
   sair,
 }: AreaLogadaProps) {
@@ -1078,6 +1088,7 @@ function AreaLogada({
             usuario={usuario}
             despesas={despesasApi.despesas}
             carregando={despesasApi.carregando}
+            alertasAtivos={alertas.length}
             irParaDespesas={() => navegar("despesas")}
           />
         )}
@@ -1085,16 +1096,19 @@ function AreaLogada({
         {telaAtiva === "despesas" && <DespesasApi {...despesasApi} />}
 
         {telaAtiva === "metas" && (
-          <PaginaSimples
-            titulo="Metas"
-            texto="Defina metas de gasto por categoria e acompanhe se estão sendo cumpridas."
+          <PaginaMetas
+            despesas={despesasApi.despesas}
+            carregando={despesasApi.carregando}
+            metas={metasApi.metas}
+            definirMeta={metasApi.definirMeta}
           />
         )}
 
         {telaAtiva === "alertas" && (
-          <PaginaSimples
-            titulo="Alertas"
-            texto="Veja avisos sobre despesas com variação significativa em relação ao seu histórico."
+          <PaginaAlertas
+            alertas={alertas}
+            despesas={despesasApi.despesas}
+            carregando={despesasApi.carregando}
           />
         )}
 
@@ -1116,11 +1130,13 @@ function PainelDashboard({
   usuario,
   despesas,
   carregando,
+  alertasAtivos,
   irParaDespesas,
 }: {
   usuario: Usuario;
   despesas: Despesa[];
   carregando: boolean;
+  alertasAtivos: number;
   irParaDespesas: () => void;
 }) {
   const totalGasto = despesas.reduce((soma, d) => soma + d.valor, 0);
@@ -1134,7 +1150,7 @@ function PainelDashboard({
       <div className="mt-8 grid gap-6 sm:grid-cols-3">
         <CardResumo titulo="Total registrado" valor={formatarMoeda(totalGasto)} cor="blue" />
         <CardResumo titulo="Despesas cadastradas" valor={String(quantidade)} cor="green" />
-        <CardResumo titulo="Alertas ativos" valor="0" cor="purple" />
+        <CardResumo titulo="Alertas ativos" valor={String(alertasAtivos)} cor="purple" />
       </div>
 
       {carregando && quantidade === 0 ? (
@@ -1159,7 +1175,7 @@ function PainelDashboard({
             {despesas.slice(-5).reverse().map((d) => (
               <li key={d.id} className="flex items-center justify-between py-3 text-sm">
                 <span className="text-slate-600">
-                  {d.categoria} — {d.descricao || "sem descrição"} ({d.periodo})
+                  {d.categoria} — {d.descricao || "sem descrição"} ({nomePeriodo(d.periodo)})
                 </span>
                 <strong className="text-blue-950">{formatarMoeda(d.valor)}</strong>
               </li>
@@ -1199,15 +1215,6 @@ function CardResumo({
 /* =========================================================
    COMPONENTES AUXILIARES
 ========================================================= */
-
-function PaginaSimples({ titulo, texto }: { titulo: string; texto: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-8">
-      <h1 className="text-2xl font-extrabold text-blue-950">{titulo}</h1>
-      <p className="mt-2 text-slate-500">{texto}</p>
-    </div>
-  );
-}
 
 function formatarMoeda(valor: number): string {
   return valor.toLocaleString("pt-BR", {

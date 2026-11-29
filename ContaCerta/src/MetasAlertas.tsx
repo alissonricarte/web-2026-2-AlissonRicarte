@@ -1,0 +1,393 @@
+import { useCallback, useEffect, useState } from "react";
+import { CATEGORIAS, type Categoria, type Despesa } from "./DespesasApi";
+import SeletorMes, { nomePeriodo } from "./SeletorMes";
+/* =========================================================
+   REGRAS
+========================================================= */
+
+/** Variação (para mais ou para menos) a partir da qual vira alerta: 20%. */
+const LIMITE_VARIACAO = 0.2;
+/** A partir de 80% da meta o usuário recebe um aviso de que está perto do limite. */
+const LIMITE_PROXIMO_DA_META = 0.8;
+
+export type Metas = Partial<Record<Categoria, number>>;
+
+function moeda(valor: number): string {
+    return valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/** Período mais recente com despesas; sem despesas, o mês atual. */
+export function periodoReferencia(despesas: Despesa[]): string {
+    const periodos = despesas.map((d) => d.periodo).filter(Boolean).sort();
+    if (periodos.length > 0) return periodos[periodos.length - 1];
+    const hoje = new Date();
+    return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function gastoNoPeriodo(despesas: Despesa[], categoria: Categoria, periodo: string): number {
+    return despesas
+        .filter((d) => d.categoria === categoria && d.periodo === periodo)
+        .reduce((soma, d) => soma + d.valor, 0);
+}
+
+/* =========================================================
+   ALERTAS (calculados, não são salvos em lugar nenhum)
+========================================================= */
+
+export interface Alerta {
+    id: string;
+    tipo: "meta" | "variacao";
+    nivel: "perigo" | "atencao" | "info";
+    titulo: string;
+    texto: string;
+}
+
+const ORDEM_NIVEL = { perigo: 0, atencao: 1, info: 2 } as const;
+
+export function calcularAlertas(despesas: Despesa[], metas: Metas): Alerta[] {
+    if (despesas.length === 0) return [];
+
+    const periodo = periodoReferencia(despesas);
+    const mesExtenso = nomePeriodo(periodo).toLowerCase();
+    const alertas: Alerta[] = [];
+
+    for (const categoria of CATEGORIAS) {
+        // 1) Metas: gasto do período de referência contra o limite definido.
+        const limite = metas[categoria];
+        const gasto = gastoNoPeriodo(despesas, categoria, periodo);
+
+        if (limite && gasto > 0) {
+            const uso = gasto / limite;
+
+            if (uso > 1) {
+                alertas.push({
+                    id: `meta-${categoria}`,
+                    tipo: "meta",
+                    nivel: "perigo",
+                    titulo: `Meta de ${categoria} estourada`,
+                    texto: `Em ${mesExtenso} você gastou ${moeda(gasto)}, ${moeda(gasto - limite)} acima da meta de ${moeda(limite)}.`,
+                });
+            } else if (uso >= LIMITE_PROXIMO_DA_META) {
+                alertas.push({
+                    id: `meta-${categoria}`,
+                    tipo: "meta",
+                    nivel: "atencao",
+                    titulo: `${categoria} perto do limite da meta`,
+                    texto: `Em ${mesExtenso} você já usou ${Math.round(uso * 100)}% da meta de ${moeda(limite)} (${moeda(gasto)}).`,
+                });
+            }
+        }
+
+        // 2) Variação: período de referência contra a média dos meses anteriores da categoria.
+        if (gasto > 0) {
+            const totaisAnteriores = new Map<string, number>();
+            for (const d of despesas) {
+                if (d.categoria === categoria && d.periodo < periodo) {
+                    totaisAnteriores.set(d.periodo, (totaisAnteriores.get(d.periodo) ?? 0) + d.valor);
+                }
+            }
+
+            if (totaisAnteriores.size > 0) {
+                const media = [...totaisAnteriores.values()].reduce((a, b) => a + b, 0) / totaisAnteriores.size;
+                const variacao = media > 0 ? (gasto - media) / media : 0;
+
+                if (Math.abs(variacao) >= LIMITE_VARIACAO) {
+                    const subiu = variacao > 0;
+                    alertas.push({
+                        id: `variacao-${categoria}`,
+                        tipo: "variacao",
+                        nivel: subiu ? "atencao" : "info",
+                        titulo: `${categoria} ${subiu ? "subiu" : "caiu"} ${Math.round(Math.abs(variacao) * 100)}%`,
+                        texto: `Em ${mesExtenso} foram ${moeda(gasto)}, contra uma média de ${moeda(media)} nos meses anteriores.`,
+                    });
+                }
+            }
+        }
+    }
+
+    return alertas.sort((a, b) => ORDEM_NIVEL[a.nivel] - ORDEM_NIVEL[b.nivel]);
+}
+
+/* =========================================================
+   METAS: armazenadas no navegador, uma por categoria e por usuário
+========================================================= */
+
+export function useMetas(email: string | null) {
+    const chave = email ? `contacerta:metas:${email.toLowerCase()}` : null;
+    const [metas, setMetas] = useState<Metas>({});
+
+    useEffect(() => {
+        if (!chave) {
+            setMetas({});
+            return;
+        }
+        try {
+            const bruto = localStorage.getItem(chave);
+            setMetas(bruto ? (JSON.parse(bruto) as Metas) : {});
+        } catch {
+            setMetas({});
+        }
+    }, [chave]);
+
+    const definirMeta = useCallback(
+        (categoria: Categoria, valor: number | null) => {
+            setMetas((atual) => {
+                const novo = { ...atual };
+                if (valor === null) delete novo[categoria];
+                else novo[categoria] = valor;
+
+                if (chave) {
+                    try {
+                        localStorage.setItem(chave, JSON.stringify(novo));
+                    } catch {
+                        // sem armazenamento disponível: a meta vale só nesta sessão
+                    }
+                }
+                return novo;
+            });
+        },
+        [chave]
+    );
+
+    return { metas, definirMeta };
+}
+
+/* =========================================================
+   TELA DE METAS
+========================================================= */
+
+interface PaginaMetasProps {
+    despesas: Despesa[];
+    carregando: boolean;
+    metas: Metas;
+    definirMeta: (categoria: Categoria, valor: number | null) => void;
+}
+
+export function PaginaMetas({ despesas, carregando, metas, definirMeta }: PaginaMetasProps) {
+    const [periodoEscolhido, setPeriodoEscolhido] = useState<string | null>(null);
+    const periodo = periodoEscolhido ?? periodoReferencia(despesas);
+
+    const campo =
+        "w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500";
+
+    return (
+        <div>
+            <div className="flex flex-wrap items-end justify-between gap-4">
+                <div>
+                    <h1 className="text-2xl font-extrabold text-blue-950">Metas</h1>
+                    <p className="mt-1 text-slate-500">
+                        Defina um limite mensal de gasto por categoria e acompanhe se está sendo cumprido.
+                    </p>
+                </div>
+
+                <div className="w-full sm:w-72">
+                    <label className="mb-2 block text-sm font-bold text-slate-700">Acompanhar período</label>
+                    <SeletorMes
+                        value={periodo}
+                        onChange={(v) => v && setPeriodoEscolhido(v)}
+                        className={campo}
+                    />
+                </div>
+            </div>
+
+            {carregando && despesas.length === 0 && (
+                <p className="mt-6 text-sm text-slate-500">Carregando despesas...</p>
+            )}
+
+            <div className="mt-8 grid gap-4 lg:grid-cols-2">
+                {CATEGORIAS.map((categoria) => (
+                    <LinhaMeta
+                        key={categoria}
+                        categoria={categoria}
+                        gasto={gastoNoPeriodo(despesas, categoria, periodo)}
+                        meta={metas[categoria] ?? null}
+                        aoSalvar={(v) => definirMeta(categoria, v)}
+                        aoRemover={() => definirMeta(categoria, null)}
+                    />
+                ))}
+            </div>
+
+            <p className="mt-6 text-xs text-slate-400">
+                As metas ficam salvas neste navegador, na sua conta.
+            </p>
+        </div>
+    );
+}
+
+function textoDaMeta(meta: number | null): string {
+    return meta === null ? "" : String(meta).replace(".", ",");
+}
+
+function LinhaMeta({
+    categoria,
+    gasto,
+    meta,
+    aoSalvar,
+    aoRemover,
+}: {
+    categoria: Categoria;
+    gasto: number;
+    meta: number | null;
+    aoSalvar: (valor: number) => void;
+    aoRemover: () => void;
+}) {
+    const [rascunho, setRascunho] = useState(textoDaMeta(meta));
+    const [erro, setErro] = useState("");
+
+    useEffect(() => {
+        setRascunho(textoDaMeta(meta));
+        setErro("");
+    }, [meta]);
+
+    function salvar() {
+        const numero = Number(rascunho.replace(",", "."));
+        if (!Number.isFinite(numero) || numero <= 0) {
+            setErro("Informe um valor maior que zero.");
+            return;
+        }
+        setErro("");
+        aoSalvar(numero);
+    }
+
+    const uso = meta ? gasto / meta : 0;
+    const estourou = meta !== null && uso > 1;
+    const perto = meta !== null && !estourou && uso >= LIMITE_PROXIMO_DA_META;
+
+    const corBarra = estourou ? "bg-red-500" : perto ? "bg-amber-500" : "bg-green-500";
+    const status = meta === null
+        ? "Sem meta definida"
+        : estourou
+            ? `Meta estourada: ${moeda(gasto - meta)} acima`
+            : perto
+                ? `Perto do limite: restam ${moeda(meta - gasto)}`
+                : `Dentro da meta: restam ${moeda(meta - gasto)}`;
+    const corStatus = estourou ? "text-red-600" : perto ? "text-amber-600" : "text-slate-500";
+
+    return (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+            <div className="flex items-baseline justify-between gap-3">
+                <h2 className="font-extrabold text-blue-950">{categoria}</h2>
+                <span className="text-sm text-slate-500">
+                    Gasto: <strong className="text-blue-950">{moeda(gasto)}</strong>
+                </span>
+            </div>
+
+            <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-slate-100">
+                <div
+                    className={`h-full rounded-full transition-all ${corBarra}`}
+                    style={{ width: `${meta ? Math.min(100, uso * 100) : 0}%` }}
+                />
+            </div>
+            <p className={`mt-2 text-xs font-semibold ${corStatus}`}>
+                {status}
+                {meta !== null && ` (${Math.round(uso * 100)}% de ${moeda(meta)})`}
+            </p>
+
+            <div className="mt-4 flex gap-2">
+                <input
+                    value={rascunho}
+                    onChange={(e) => setRascunho(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && salvar()}
+                    inputMode="decimal"
+                    placeholder="Meta mensal (R$)"
+                    aria-label={`Meta mensal de ${categoria}`}
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-blue-500"
+                />
+                <button
+                    type="button"
+                    onClick={salvar}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-blue-700"
+                >
+                    Salvar
+                </button>
+                {meta !== null && (
+                    <button
+                        type="button"
+                        onClick={aoRemover}
+                        className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-red-600 transition hover:bg-slate-50"
+                    >
+                        Remover
+                    </button>
+                )}
+            </div>
+            {erro && <p className="mt-2 text-xs text-red-600">{erro}</p>}
+        </div>
+    );
+}
+
+/* =========================================================
+   TELA DE ALERTAS
+========================================================= */
+
+const ESTILO_NIVEL: Record<Alerta["nivel"], { caixa: string; icone: string; rotulo: string }> = {
+    perigo: { caixa: "border-red-200 bg-red-50", icone: "bg-red-500", rotulo: "Urgente" },
+    atencao: { caixa: "border-amber-200 bg-amber-50", icone: "bg-amber-500", rotulo: "Atenção" },
+    info: { caixa: "border-blue-200 bg-blue-50", icone: "bg-blue-500", rotulo: "Informativo" },
+};
+
+export function PaginaAlertas({
+    alertas,
+    despesas,
+    carregando,
+}: {
+    alertas: Alerta[];
+    despesas: Despesa[];
+    carregando: boolean;
+}) {
+    const periodo = periodoReferencia(despesas);
+
+    return (
+        <div>
+            <h1 className="text-2xl font-extrabold text-blue-950">Alertas</h1>
+            <p className="mt-1 text-slate-500">
+                Avisos sobre variações significativas nas suas despesas e sobre as metas que você definiu.
+            </p>
+
+            {despesas.length > 0 && (
+                <p className="mt-1 text-sm text-slate-400">
+                    Período analisado: {nomePeriodo(periodo)}. Variações a partir de{" "}
+                    {Math.round(LIMITE_VARIACAO * 100)}% sobre a média dos meses anteriores e metas a partir de{" "}
+                    {Math.round(LIMITE_PROXIMO_DA_META * 100)}% de uso geram alerta.
+                </p>
+            )}
+
+            {carregando && despesas.length === 0 ? (
+                <p className="mt-8 text-sm text-slate-500">Carregando despesas...</p>
+            ) : alertas.length === 0 ? (
+                <div className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
+                    <p className="font-semibold text-slate-600">Nenhum alerta no momento.</p>
+                    <p className="mt-1 text-sm text-slate-500">
+                        {despesas.length === 0
+                            ? "Cadastre despesas para começar a receber alertas."
+                            : "Suas despesas estão dentro do esperado e das metas definidas."}
+                    </p>
+                </div>
+            ) : (
+                <ul className="mt-8 space-y-3">
+                    {alertas.map((a) => {
+                        const estilo = ESTILO_NIVEL[a.nivel];
+                        return (
+                            <li key={a.id} className={`flex gap-4 rounded-2xl border p-5 ${estilo.caixa}`}>
+                                <span
+                                    aria-hidden
+                                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-white ${estilo.icone}`}
+                                >
+                                    !
+                                </span>
+                                <div>
+                                    <p className="font-bold text-blue-950">
+                                        {a.titulo}{" "}
+                                        <span className="ml-1 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                                            {estilo.rotulo}
+                                        </span>
+                                    </p>
+                                    <p className="mt-1 text-sm text-slate-600">{a.texto}</p>
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
+    );
+}

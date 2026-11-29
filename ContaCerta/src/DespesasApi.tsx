@@ -1,5 +1,5 @@
-
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import SeletorMes, { nomePeriodo } from "./SeletorMes";
 
 const API_DESPESAS = "https://api.alisson.feliz.web.ufersa.dev.br/expenses";
 
@@ -21,7 +21,7 @@ export interface Despesa {
 }
 
 
-const CATEGORIAS: Categoria[] = [
+export const CATEGORIAS: Categoria[] = [
   "Água",
   "Energia",
   "Internet",
@@ -276,13 +276,7 @@ export default function DespesasApi({
               Período de referência
             </label>
 
-            <input
-              required
-              type="month"
-              value={periodo}
-              onChange={(e) => setPeriodo(e.target.value)}
-              className={campo}
-            />
+            <SeletorMes value={periodo} onChange={setPeriodo} className={campo} />
           </div>
 
           <button
@@ -333,7 +327,7 @@ export default function DespesasApi({
               >
                 <div>
                   <p className="font-bold text-blue-950">
-                    {d.categoria} • {d.periodo}
+                    {d.categoria} • {nomePeriodo(d.periodo)}
                   </p>
 
                   <p className="text-xs text-slate-500">
