@@ -12,7 +12,14 @@ import { Hub } from "aws-amplify/utils";
 import Chat from "./Chat";
 import Perfil from "./Perfil";
 import DespesasApi, { useDespesas, type Despesa } from "./DespesasApi";
-import { PaginaAlertas, PaginaMetas, calcularAlertas, useMetas, type Alerta } from "./MetasAlertas";
+import {
+  PaginaAlertas,
+  PaginaMetas,
+  calcularAlertas,
+  montarContextoAssistente,
+  useMetas,
+  type Alerta,
+} from "./MetasAlertas";
 import { nomePeriodo } from "./SeletorMes";
 
 /* =========================================================
@@ -1112,7 +1119,12 @@ function AreaLogada({
           />
         )}
 
-        {telaAtiva === "chat" && <Chat obterToken={obterTokenAcesso} />}
+        {telaAtiva === "chat" && (
+          <Chat
+            obterToken={obterTokenAcesso}
+            obterContexto={() => montarContextoAssistente(despesasApi.despesas, metasApi.metas, alertas)}
+          />
+        )}
 
         {telaAtiva === "perfil" && (
           <Perfil obterToken={obterIdToken} nomeInicial={usuario.nome} emailInicial={usuario.email} />

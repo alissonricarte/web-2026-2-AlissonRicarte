@@ -13,9 +13,11 @@ type Status = "conectando" | "conectado" | "desconectado";
 interface ChatProps {
     /** Devolve o access token do Cognito do usuário logado. */
     obterToken: () => Promise<string | null>;
+    /** Dados do usuário (despesas, metas e alertas) enviados junto de cada mensagem. */
+    obterContexto?: () => unknown;
 }
 
-export default function Chat({ obterToken }: ChatProps) {
+export default function Chat({ obterToken, obterContexto }: ChatProps) {
     const [mensagens, setMensagens] = useState<Mensagem[]>([]);
     const [texto, setTexto] = useState("");
     const [status, setStatus] = useState<Status>("conectando");
@@ -88,7 +90,7 @@ export default function Chat({ obterToken }: ChatProps) {
         if (!pergunta || !ws || ws.readyState !== WebSocket.OPEN || aguardando) return;
 
         // "action" é usado pela route selection expression; sem rota correspondente cai em $default.
-        ws.send(JSON.stringify({ action: "sendMessage", message: pergunta }));
+        ws.send(JSON.stringify({ action: "sendMessage", message: pergunta, contexto: obterContexto?.() }));
         adicionar("usuario", pergunta);
         setTexto("");
         setAguardando(true);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CATEGORIAS, type Categoria, type Despesa } from "./DespesasApi";
 import SeletorMes, { nomePeriodo } from "./SeletorMes";
+
 /* =========================================================
    REGRAS
 ========================================================= */
@@ -106,6 +107,40 @@ export function calcularAlertas(despesas: Despesa[], metas: Metas): Alerta[] {
     }
 
     return alertas.sort((a, b) => ORDEM_NIVEL[a.nivel] - ORDEM_NIVEL[b.nivel]);
+}
+
+/* =========================================================
+   CONTEXTO PARA O ASSISTENTE (despesas + metas + alertas)
+========================================================= */
+
+/**
+ * Retrato dos dados do usuário que vai junto de cada mensagem do chat.
+ * O WebSocket do API Gateway aceita mensagens de até ~32 KB, então se houver
+ * despesas demais mandamos só as mais recentes (o total real vai em totalDespesas).
+ */
+export function montarContextoAssistente(despesas: Despesa[], metas: Metas, alertas: Alerta[]) {
+    const ordenadas = [...despesas].sort((a, b) => b.periodo.localeCompare(a.periodo));
+
+    const montar = (quantas: number) => ({
+        periodoReferencia: periodoReferencia(despesas),
+        totalDespesas: despesas.length,
+        despesas: ordenadas.slice(0, quantas).map((d) => ({
+            categoria: d.categoria,
+            descricao: d.descricao,
+            valor: d.valor,
+            periodo: d.periodo,
+        })),
+        metas,
+        alertas: alertas.map((a) => ({ nivel: a.nivel, titulo: a.titulo, texto: a.texto })),
+    });
+
+    let quantas = 150;
+    let contexto = montar(quantas);
+    while (JSON.stringify(contexto).length > 20000 && quantas > 10) {
+        quantas = Math.floor(quantas / 2);
+        contexto = montar(quantas);
+    }
+    return contexto;
 }
 
 /* =========================================================
