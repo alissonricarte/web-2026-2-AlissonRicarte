@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 const API_DESPESAS = "https://api.alisson.feliz.web.ufersa.dev.br/expenses";
@@ -24,7 +25,13 @@ interface Props {
 }
 
 const CATEGORIAS: Categoria[] = [
-  "Água", "Energia", "Internet", "Telefone", "Gás", "Condomínio", "Outros",
+  "Água",
+  "Energia",
+  "Internet",
+  "Telefone",
+  "Gás",
+  "Condomínio",
+  "Outros",
 ];
 
 export default function DespesasApi({ obterToken }: Props) {
@@ -37,58 +44,96 @@ export default function DespesasApi({ obterToken }: Props) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
 
-  const requisicao = useCallback(async (url: string, init: RequestInit = {}) => {
-    const token = await obterToken();
-    if (!token) throw new Error("Sessão expirada. Entre novamente na sua conta.");
+  /**
+   * Executa uma requisição autenticada à API de despesas.
+   * O ID Token do Cognito é enviado no cabeçalho Authorization.
+   */
+  const requisicao = useCallback(
+    async (url: string, init: RequestInit = {}) => {
+      const token = await obterToken();
 
-    const resposta = await fetch(url, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: token,
-        ...init.headers,
-      },
-    });
-    const dados = await resposta.json().catch(() => ({}));
-    if (!resposta.ok) {
-      throw new Error(dados.erro ?? `Erro na API (${resposta.status}).`);
-    }
-    return dados;
-  }, [obterToken]);
+      if (!token) {
+        throw new Error("Sessão expirada. Entre novamente na sua conta.");
+      }
 
+      const resposta = await fetch(url, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: token,
+          ...init.headers,
+        },
+      });
+
+      const dados = await resposta.json().catch(() => ({}));
+
+      if (!resposta.ok) {
+        throw new Error(dados.erro ?? `Erro na API (${resposta.status}).`);
+      }
+
+      return dados;
+    },
+    [obterToken]
+  );
+
+  /**
+   * GET /expenses
+   * Consulta as despesas persistidas no DynamoDB.
+   */
   const carregarDespesas = useCallback(async () => {
     setErro("");
     setCarregando(true);
+
     try {
       const dados = await requisicao(API_DESPESAS);
-      setDespesas((dados.despesas ?? []).map((d: any) => ({
-        id: d.id ?? d.expenseId,
-        categoria: d.categoria,
-        descricao: d.descricao ?? "",
-        valor: Number(d.valor),
-        periodo: d.periodo,
-      })));
+
+      setDespesas(
+        (dados.despesas ?? []).map((d: any) => ({
+          id: d.id ?? d.expenseId,
+          categoria: d.categoria,
+          descricao: d.descricao ?? "",
+          valor: Number(d.valor),
+          periodo: d.periodo,
+        }))
+      );
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível carregar as despesas.");
+      setErro(
+        e instanceof Error
+          ? e.message
+          : "Não foi possível carregar as despesas."
+      );
     } finally {
       setCarregando(false);
     }
   }, [requisicao]);
 
+  // Carrega os registros ao abrir a tela.
   useEffect(() => {
     void carregarDespesas();
   }, [carregarDespesas]);
 
+  /**
+   * POST /expenses
+   * Cadastra uma nova despesa no DynamoDB.
+   */
   async function cadastrar(e: FormEvent) {
     e.preventDefault();
     setErro("");
+
     const numero = Number(valor.replace(",", "."));
-    if (!categoria || !periodo || !Number.isFinite(numero) || numero <= 0) {
+
+    if (
+      !categoria ||
+      !periodo ||
+      !Number.isFinite(numero) ||
+      numero <= 0
+    ) {
       setErro("Informe categoria, valor maior que zero e período.");
       return;
     }
 
     setSalvando(true);
+
     try {
       await requisicao(API_DESPESAS, {
         method: "POST",
@@ -99,57 +144,134 @@ export default function DespesasApi({ obterToken }: Props) {
           periodo,
         }),
       });
+
       setCategoria("");
       setDescricao("");
       setValor("");
       setPeriodo("");
+
+      // Atualiza o histórico com os dados retornados pela API.
       await carregarDespesas();
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível cadastrar a despesa.");
+      setErro(
+        e instanceof Error
+          ? e.message
+          : "Não foi possível cadastrar a despesa."
+      );
     } finally {
       setSalvando(false);
     }
   }
 
+  /**
+   * DELETE /expenses/{id}
+   * Exclui uma despesa persistida no DynamoDB.
+   */
   async function excluir(id: string) {
     setErro("");
+
     try {
-      await requisicao(`${API_DESPESAS}/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
+      await requisicao(
+        `${API_DESPESAS}/${encodeURIComponent(id)}`,
+        {
+          method: "DELETE",
+        }
+      );
+
       setDespesas((atuais) => atuais.filter((d) => d.id !== id));
     } catch (e) {
-      setErro(e instanceof Error ? e.message : "Não foi possível excluir a despesa.");
+      setErro(
+        e instanceof Error
+          ? e.message
+          : "Não foi possível excluir a despesa."
+      );
     }
   }
 
-  const campo = "w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500";
+  const campo =
+    "w-full rounded-lg border border-slate-300 px-4 py-3 text-sm outline-none focus:border-blue-500";
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(300px,0.9fr)_minmax(0,1.1fr)]">
-      <form onSubmit={cadastrar} className="h-fit rounded-2xl border border-slate-200 bg-white p-6">
-        <h2 className="text-lg font-extrabold text-blue-950">Nova despesa</h2>
+      <form
+        onSubmit={cadastrar}
+        className="h-fit rounded-2xl border border-slate-200 bg-white p-6"
+      >
+        <h2 className="text-lg font-extrabold text-blue-950">
+          Nova despesa
+        </h2>
+
         <div className="mt-5 space-y-4">
           <div>
-            <label className="mb-2 block text-sm font-bold text-slate-700">Categoria</label>
-            <select required value={categoria} onChange={(e) => setCategoria(e.target.value as Categoria | "")} className={campo}>
+            <label className="mb-2 block text-sm font-bold text-slate-700">
+              Categoria
+            </label>
+
+            <select
+              required
+              value={categoria}
+              onChange={(e) =>
+                setCategoria(e.target.value as Categoria | "")
+              }
+              className={campo}
+            >
               <option value="">Selecione...</option>
-              {CATEGORIAS.map((item) => <option key={item} value={item}>{item}</option>)}
+
+              {CATEGORIAS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
             </select>
           </div>
+
           <div>
-            <label className="mb-2 block text-sm font-bold text-slate-700">Descrição</label>
-            <input value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Ex: Fatura de fevereiro" className={campo} />
+            <label className="mb-2 block text-sm font-bold text-slate-700">
+              Descrição
+            </label>
+
+            <input
+              value={descricao}
+              onChange={(e) => setDescricao(e.target.value)}
+              placeholder="Ex: Fatura de fevereiro"
+              className={campo}
+            />
           </div>
+
           <div>
-            <label className="mb-2 block text-sm font-bold text-slate-700">Valor (R$)</label>
-            <input required value={valor} onChange={(e) => setValor(e.target.value)} inputMode="decimal" placeholder="0,00" className={campo} />
+            <label className="mb-2 block text-sm font-bold text-slate-700">
+              Valor (R$)
+            </label>
+
+            <input
+              required
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              inputMode="decimal"
+              placeholder="0,00"
+              className={campo}
+            />
           </div>
+
           <div>
-            <label className="mb-2 block text-sm font-bold text-slate-700">Período de referência</label>
-            <input required type="month" value={periodo} onChange={(e) => setPeriodo(e.target.value)} className={campo} />
+            <label className="mb-2 block text-sm font-bold text-slate-700">
+              Período de referência
+            </label>
+
+            <input
+              required
+              type="month"
+              value={periodo}
+              onChange={(e) => setPeriodo(e.target.value)}
+              className={campo}
+            />
           </div>
-          <button disabled={salvando} className="w-full rounded-xl bg-blue-600 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-60">
+
+          <button
+            type="submit"
+            disabled={salvando}
+            className="w-full rounded-xl bg-blue-600 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+          >
             {salvando ? "Salvando..." : "Cadastrar despesa"}
           </button>
         </div>
@@ -157,27 +279,65 @@ export default function DespesasApi({ obterToken }: Props) {
 
       <section className="rounded-2xl border border-slate-200 bg-white p-6">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-extrabold text-blue-950">Histórico</h2>
-          <button onClick={() => void carregarDespesas()} className="text-sm font-semibold text-blue-600">Atualizar</button>
+          <h2 className="text-lg font-extrabold text-blue-950">
+            Histórico
+          </h2>
+
+          <button
+            type="button"
+            onClick={() => void carregarDespesas()}
+            className="text-sm font-semibold text-blue-600"
+          >
+            Atualizar
+          </button>
         </div>
-        {erro && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{erro}</p>}
+
+        {erro && (
+          <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">
+            {erro}
+          </p>
+        )}
+
         {carregando ? (
-          <p className="mt-6 text-sm text-slate-500">Carregando despesas...</p>
+          <p className="mt-6 text-sm text-slate-500">
+            Carregando despesas...
+          </p>
         ) : despesas.length === 0 ? (
-          <p className="mt-6 text-sm text-slate-500">Nenhuma despesa cadastrada ainda.</p>
+          <p className="mt-6 text-sm text-slate-500">
+            Nenhuma despesa cadastrada ainda.
+          </p>
         ) : (
           <ul className="mt-5 divide-y divide-slate-100">
             {despesas.map((d) => (
-              <li key={d.id} className="flex items-center justify-between gap-4 py-4">
+              <li
+                key={d.id}
+                className="flex items-center justify-between gap-4 py-4"
+              >
                 <div>
-                  <p className="font-bold text-blue-950">{d.categoria} • {d.periodo}</p>
-                  <p className="text-xs text-slate-500">{d.descricao || "Sem descrição"}</p>
+                  <p className="font-bold text-blue-950">
+                    {d.categoria} • {d.periodo}
+                  </p>
+
+                  <p className="text-xs text-slate-500">
+                    {d.descricao || "Sem descrição"}
+                  </p>
                 </div>
+
                 <div className="flex items-center gap-4">
                   <strong className="whitespace-nowrap text-sm text-blue-950">
-                    {d.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}
+                    {d.valor.toLocaleString("pt-BR", {
+                      style: "currency",
+                      currency: "BRL",
+                    })}
                   </strong>
-                  <button onClick={() => void excluir(d.id)} className="text-xs font-semibold text-red-600">Excluir</button>
+
+                  <button
+                    type="button"
+                    onClick={() => void excluir(d.id)}
+                    className="text-xs font-semibold text-red-600"
+                  >
+                    Excluir
+                  </button>
                 </div>
               </li>
             ))}

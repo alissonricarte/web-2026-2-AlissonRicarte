@@ -1,0 +1,27 @@
+# Frontend
+ContaCerta/node_modules/
+ContaCerta/dist/
+ContaCerta/.env
+ContaCerta/.env.*
+!ContaCerta/.env.example
+
+# Arquivo compactado
+ContaCerta.zip
+
+# Backend AWS SAM
+chatbot-app/.aws-sam/
+chatbot-app/venv/
+chatbot-app/.venv/
+chatbot-app/**/__pycache__/
+chatbot-app/**/*.py[cod]
+
+# Arquivos de ambiente e credenciais
+chatbot-app/.env
+chatbot-app/.env.*
+chatbot-app/**/credentials
+chatbot-app/**/*.pem
+
+# Backups locais
+chatbot-app/*.backup
+chatbot-app/*.bak
+chatbot-app/*.bak*

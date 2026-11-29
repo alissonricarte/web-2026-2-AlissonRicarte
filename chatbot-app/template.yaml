@@ -1,0 +1,171 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Chatbot Lambda
+
+Parameters:
+  GeminiApiKey:
+    Type: String
+    NoEcho: true
+
+Resources:
+  ExpensesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: contacerta-expenses-2026
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: expenseId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+        - AttributeName: expenseId
+          KeyType: RANGE
+  ChatbotFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: hello_world/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Events:
+        Chatbot:
+          Type: Api
+          Properties:
+            Path: /chatbot
+            Method: post
+
+  ProfileApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: Prod
+      Cors:
+        AllowOrigin: "'https://alisson.feliz.web.ufersa.dev.br'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowMethods: "'GET,PUT,POST,DELETE,OPTIONS'"
+      Auth:
+        DefaultAuthorizer: CognitoAuth
+        AddDefaultAuthorizerToCorsPreflight: false
+        Authorizers:
+          CognitoAuth:
+            UserPoolArn: !Sub arn:aws:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/us-east-1_EmoDDS2nV
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'https://alisson.feliz.web.ufersa.dev.br'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: "'https://alisson.feliz.web.ufersa.dev.br'"
+
+  ProfileFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: profile/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      Timeout: 15
+      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Environment:
+        Variables:
+          BUCKET: alisson-profile-2026.2
+          TABLE: alisson-message-2026.2
+      Events:
+        PutProfile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /profile
+            Method: put
+        GetProfile:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /profile
+            Method: get
+
+  AgentFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: agent/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      MemorySize: 1024
+      Timeout: 120
+      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Environment:
+        Variables:
+          SESSION_BUCKET: alisson-profile-2026.2
+          SESSION_PREFIX: chat-sessions/
+          MODEL_PROVIDER: gemini
+          MODEL_ID: gemini-3.6-flash
+          GEMINI_API_KEY: !Ref GeminiApiKey
+      Events:
+        AgentChat:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /agent
+            Method: post
+        AgentPoll:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /agent
+            Method: get
+
+  ExpensesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: expenses/
+      Handler: app.lambda_handler
+      Runtime: python3.12
+      Architectures:
+        - x86_64
+      Timeout: 15
+      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Environment:
+        Variables:
+          TABLE: !Ref ExpensesTable
+      Events:
+        GetExpenses:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /expenses
+            Method: get
+        CreateExpense:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /expenses
+            Method: post
+        DeleteExpense:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProfileApi
+            Path: /expenses/{id}
+            Method: delete
+
+Outputs:
+  ChatbotApiUrl:
+    Description: URL da rota POST /chatbot
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/chatbot"
+  ProfileApiUrl:
+    Description: URL da rota /profile (PUT e GET)
+    Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/profile"
+  AgentApiUrl:
+    Description: URL da rota POST /agent
+    Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/agent"
+  ExpensesApiUrl:
+    Description: URL da API de despesas
+    Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/expenses"
