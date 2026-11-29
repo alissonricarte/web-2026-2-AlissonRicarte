@@ -1,4 +1,3 @@
-
 import { useEffect, useState, type FormEvent } from "react";
 import {
   CognitoUserPool,
@@ -12,7 +11,7 @@ import { fetchAuthSession, signInWithRedirect, signOut as amplifySignOut } from 
 import { Hub } from "aws-amplify/utils";
 import Chat from "./Chat";
 import Perfil from "./Perfil";
-import DespesasApi from "./DespesasApi";
+import DespesasApi, { useDespesas, type Despesa } from "./DespesasApi";
 
 /* =========================================================
    CONFIGURAÇÃO DO AWS COGNITO
@@ -210,27 +209,10 @@ interface Usuario {
   email: string;
 }
 
-type Categoria =
-  | "Água"
-  | "Energia"
-  | "Internet"
-  | "Telefone"
-  | "Gás"
-  | "Condomínio"
-  | "Outros";
-
-interface Despesa {
-  id: string;
-  categoria: Categoria;
-  descricao: string;
-  valor: number;
-  periodo: string;
-}
-
 function App() {
   const [tela, setTela] = useState<Tela>("inicio");
   const [usuario, setUsuario] = useState<Usuario | null>(null);
-  const [despesas, setDespesas] = useState<Despesa[]>([]);
+  const despesasApi = useDespesas(obterIdToken, !!usuario);
   const [carregandoSessao, setCarregandoSessao] = useState(true);
 
   const [pendente, setPendente] = useState<{ email: string; senha: string } | null>(null);
@@ -285,21 +267,12 @@ function App() {
   const fazerLogout = () => {
     sairDoCognito();
     setUsuario(null);
-    setDespesas([]);
     setTela("inicio");
   };
 
   const aguardarConfirmacao = (email: string, senha: string) => {
     setPendente({ email, senha });
     setTela("confirmarCadastro");
-  };
-
-  const adicionarDespesa = (despesa: Omit<Despesa, "id">) => {
-    setDespesas((atual) => [...atual, { ...despesa, id: crypto.randomUUID() }]);
-  };
-
-  const removerDespesa = (id: string) => {
-    setDespesas((atual) => atual.filter((d) => d.id !== id));
   };
 
   if (carregandoSessao) {
@@ -355,10 +328,7 @@ function App() {
       <AreaLogada
         telaAtiva={tela}
         usuario={usuario}
-        obterToken={obterIdToken}
-        despesas={despesas}
-        adicionarDespesa={adicionarDespesa}
-        removerDespesa={removerDespesa}
+        despesasApi={despesasApi}
         navegar={irPara}
         sair={fazerLogout}
       />
@@ -1011,10 +981,7 @@ function ConfirmarCadastro({ email, senha, aoConfirmar, voltar }: ConfirmarCadas
 interface AreaLogadaProps {
   telaAtiva: Tela;
   usuario: Usuario;
-  obterToken: () => Promise<string | null>;
-  despesas: Despesa[];
-  adicionarDespesa: (d: Omit<Despesa, "id">) => void;
-  removerDespesa: (id: string) => void;
+  despesasApi: ReturnType<typeof useDespesas>;
   navegar: (tela: Tela) => void;
   sair: () => void;
 }
@@ -1031,18 +998,11 @@ const ITENS_MENU: { id: Tela; label: string; icon: string }[] = [
 function AreaLogada({
   telaAtiva,
   usuario,
-  obterToken,
-  despesas,
-  adicionarDespesa,
-  removerDespesa,
+  despesasApi,
   navegar,
   sair,
 }: AreaLogadaProps) {
   const [menuAberto, setMenuAberto] = useState(false);
-
-  // Mantidos temporariamente para compatibilidade com a estrutura antiga.
-  void adicionarDespesa;
-  void removerDespesa;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
@@ -1116,12 +1076,13 @@ function AreaLogada({
         {telaAtiva === "dashboard" && (
           <PainelDashboard
             usuario={usuario}
-            despesas={despesas}
+            despesas={despesasApi.despesas}
+            carregando={despesasApi.carregando}
             irParaDespesas={() => navegar("despesas")}
           />
         )}
 
-        {telaAtiva === "despesas" && <DespesasApi obterToken={obterToken} />}
+        {telaAtiva === "despesas" && <DespesasApi {...despesasApi} />}
 
         {telaAtiva === "metas" && (
           <PaginaSimples
@@ -1154,10 +1115,12 @@ function AreaLogada({
 function PainelDashboard({
   usuario,
   despesas,
+  carregando,
   irParaDespesas,
 }: {
   usuario: Usuario;
   despesas: Despesa[];
+  carregando: boolean;
   irParaDespesas: () => void;
 }) {
   const totalGasto = despesas.reduce((soma, d) => soma + d.valor, 0);
@@ -1174,7 +1137,9 @@ function PainelDashboard({
         <CardResumo titulo="Alertas ativos" valor="0" cor="purple" />
       </div>
 
-      {quantidade === 0 ? (
+      {carregando && quantidade === 0 ? (
+        <p className="mt-8 text-sm text-slate-500">Carregando despesas...</p>
+      ) : quantidade === 0 ? (
         <div className="mt-8 rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center">
           <p className="font-semibold text-slate-600">Nenhuma despesa cadastrada ainda.</p>
           <p className="mt-1 text-sm text-slate-500">

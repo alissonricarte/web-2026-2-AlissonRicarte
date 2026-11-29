@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 const API_DESPESAS = "https://api.alisson.feliz.web.ufersa.dev.br/expenses";
 
-type Categoria =
+export type Categoria =
   | "Água"
   | "Energia"
   | "Internet"
@@ -12,7 +12,7 @@ type Categoria =
   | "Condomínio"
   | "Outros";
 
-interface Despesa {
+export interface Despesa {
   id: string;
   categoria: Categoria;
   descricao: string;
@@ -20,9 +20,6 @@ interface Despesa {
   periodo: string;
 }
 
-interface Props {
-  obterToken: () => Promise<string | null>;
-}
 
 const CATEGORIAS: Categoria[] = [
   "Água",
@@ -34,20 +31,18 @@ const CATEGORIAS: Categoria[] = [
   "Outros",
 ];
 
-export default function DespesasApi({ obterToken }: Props) {
+/**
+ * Hook único com o estado das despesas. Fica no App, então a tela de Início
+ * e a tela de Despesas leem exatamente a mesma lista.
+ */
+export function useDespesas(
+  obterToken: () => Promise<string | null>,
+  ativo: boolean
+) {
   const [despesas, setDespesas] = useState<Despesa[]>([]);
-  const [categoria, setCategoria] = useState<Categoria | "">("");
-  const [descricao, setDescricao] = useState("");
-  const [valor, setValor] = useState("");
-  const [periodo, setPeriodo] = useState("");
-  const [carregando, setCarregando] = useState(true);
-  const [salvando, setSalvando] = useState(false);
+  const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
 
-  /**
-   * Executa uma requisição autenticada à API de despesas.
-   * O ID Token do Cognito é enviado no cabeçalho Authorization.
-   */
   const requisicao = useCallback(
     async (url: string, init: RequestInit = {}) => {
       const token = await obterToken();
@@ -76,11 +71,8 @@ export default function DespesasApi({ obterToken }: Props) {
     [obterToken]
   );
 
-  /**
-   * GET /expenses
-   * Consulta as despesas persistidas no DynamoDB.
-   */
-  const carregarDespesas = useCallback(async () => {
+  /** GET /expenses */
+  const recarregar = useCallback(async () => {
     setErro("");
     setCarregando(true);
 
@@ -98,93 +90,119 @@ export default function DespesasApi({ obterToken }: Props) {
       );
     } catch (e) {
       setErro(
-        e instanceof Error
-          ? e.message
-          : "Não foi possível carregar as despesas."
+        e instanceof Error ? e.message : "Não foi possível carregar as despesas."
       );
     } finally {
       setCarregando(false);
     }
   }, [requisicao]);
 
-  // Carrega os registros ao abrir a tela.
+  // Carrega assim que o usuário loga (e limpa quando sai).
   useEffect(() => {
-    void carregarDespesas();
-  }, [carregarDespesas]);
+    if (ativo) {
+      void recarregar();
+    } else {
+      setDespesas([]);
+      setErro("");
+    }
+  }, [ativo, recarregar]);
 
-  /**
-   * POST /expenses
-   * Cadastra uma nova despesa no DynamoDB.
-   */
+  /** POST /expenses */
+  const cadastrar = useCallback(
+    async (nova: Omit<Despesa, "id">) => {
+      setErro("");
+
+      try {
+        await requisicao(API_DESPESAS, {
+          method: "POST",
+          body: JSON.stringify(nova),
+        });
+        await recarregar();
+        return true;
+      } catch (e) {
+        setErro(
+          e instanceof Error
+            ? e.message
+            : "Não foi possível cadastrar a despesa."
+        );
+        return false;
+      }
+    },
+    [requisicao, recarregar]
+  );
+
+  /** DELETE /expenses/{id} */
+  const excluir = useCallback(
+    async (id: string) => {
+      setErro("");
+
+      try {
+        await requisicao(`${API_DESPESAS}/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        });
+        setDespesas((atuais) => atuais.filter((d) => d.id !== id));
+      } catch (e) {
+        setErro(
+          e instanceof Error ? e.message : "Não foi possível excluir a despesa."
+        );
+      }
+    },
+    [requisicao]
+  );
+
+  return { despesas, carregando, erro, recarregar, cadastrar, excluir };
+}
+
+interface Props {
+  despesas: Despesa[];
+  carregando: boolean;
+  erro: string;
+  recarregar: () => Promise<void>;
+  cadastrar: (nova: Omit<Despesa, "id">) => Promise<boolean>;
+  excluir: (id: string) => Promise<void>;
+}
+
+export default function DespesasApi({
+  despesas,
+  carregando,
+  erro: erroApi,
+  recarregar,
+  cadastrar: cadastrarNaApi,
+  excluir,
+}: Props) {
+  const [categoria, setCategoria] = useState<Categoria | "">("");
+  const [descricao, setDescricao] = useState("");
+  const [valor, setValor] = useState("");
+  const [periodo, setPeriodo] = useState("");
+  const [salvando, setSalvando] = useState(false);
+  const [erroForm, setErroForm] = useState("");
+  const erro = erroForm || erroApi;
+
   async function cadastrar(e: FormEvent) {
     e.preventDefault();
-    setErro("");
+    setErroForm("");
 
     const numero = Number(valor.replace(",", "."));
 
-    if (
-      !categoria ||
-      !periodo ||
-      !Number.isFinite(numero) ||
-      numero <= 0
-    ) {
-      setErro("Informe categoria, valor maior que zero e período.");
+    if (!categoria || !periodo || !Number.isFinite(numero) || numero <= 0) {
+      setErroForm("Informe categoria, valor maior que zero e período.");
       return;
     }
 
     setSalvando(true);
+    const ok = await cadastrarNaApi({
+      categoria,
+      descricao: descricao.trim(),
+      valor: numero,
+      periodo,
+    });
+    setSalvando(false);
 
-    try {
-      await requisicao(API_DESPESAS, {
-        method: "POST",
-        body: JSON.stringify({
-          categoria,
-          descricao: descricao.trim(),
-          valor: numero,
-          periodo,
-        }),
-      });
-
+    if (ok) {
       setCategoria("");
       setDescricao("");
       setValor("");
       setPeriodo("");
-
-      // Atualiza o histórico com os dados retornados pela API.
-      await carregarDespesas();
-    } catch (e) {
-      setErro(
-        e instanceof Error
-          ? e.message
-          : "Não foi possível cadastrar a despesa."
-      );
-    } finally {
-      setSalvando(false);
-    }
-  }
-
-  /**
-   * DELETE /expenses/{id}
-   * Exclui uma despesa persistida no DynamoDB.
-   */
-  async function excluir(id: string) {
-    setErro("");
-
-    try {
-      await requisicao(
-        `${API_DESPESAS}/${encodeURIComponent(id)}`,
-        {
-          method: "DELETE",
-        }
-      );
-
-      setDespesas((atuais) => atuais.filter((d) => d.id !== id));
-    } catch (e) {
-      setErro(
-        e instanceof Error
-          ? e.message
-          : "Não foi possível excluir a despesa."
-      );
     }
   }
 
@@ -285,7 +303,7 @@ export default function DespesasApi({ obterToken }: Props) {
 
           <button
             type="button"
-            onClick={() => void carregarDespesas()}
+            onClick={() => void recarregar()}
             className="text-sm font-semibold text-blue-600"
           >
             Atualizar
