@@ -44,7 +44,7 @@ Resources:
     Properties:
       StageName: Prod
       Cors:
-        AllowOrigin: "'https://alisson.feliz.web.ufersa.dev.br'"
+        AllowOrigin: "'*'"
         AllowHeaders: "'Content-Type,Authorization'"
         AllowMethods: "'GET,PUT,POST,DELETE,OPTIONS'"
       Auth:
@@ -57,11 +57,11 @@ Resources:
         DEFAULT_4XX:
           ResponseParameters:
             Headers:
-              Access-Control-Allow-Origin: "'https://alisson.feliz.web.ufersa.dev.br'"
+              Access-Control-Allow-Origin: "'*'"
         DEFAULT_5XX:
           ResponseParameters:
             Headers:
-              Access-Control-Allow-Origin: "'https://alisson.feliz.web.ufersa.dev.br'"
+              Access-Control-Allow-Origin: "'*'"
 
   ProfileFunction:
     Type: AWS::Serverless::Function

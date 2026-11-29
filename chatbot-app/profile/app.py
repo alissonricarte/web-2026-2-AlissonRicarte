@@ -16,7 +16,7 @@ LIMITE_FOTO = 2 * 1024 * 1024  # 2 MB
 
 HEADERS = {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "https://alisson.feliz.web.ufersa.dev.br",
+    "Access-Control-Allow-Origin": "*",
 }
 
 
