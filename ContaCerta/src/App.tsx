@@ -222,7 +222,7 @@ function App() {
   const [tela, setTela] = useState<Tela>("inicio");
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const despesasApi = useDespesas(obterIdToken, !!usuario);
-  const metasApi = useMetas(usuario?.email ?? null);
+  const metasApi = useMetas(obterIdToken, usuario?.email ?? null);
   const alertas = calcularAlertas(despesasApi.despesas, metasApi.metas);
   const [carregandoSessao, setCarregandoSessao] = useState(true);
 
@@ -1107,6 +1107,7 @@ function AreaLogada({
             despesas={despesasApi.despesas}
             carregando={despesasApi.carregando}
             metas={metasApi.metas}
+            erro={metasApi.erro}
             definirMeta={metasApi.definirMeta}
           />
         )}

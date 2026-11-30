@@ -14,11 +14,17 @@ ALLOWED_CATEGORIES = {
     "Água", "Energia", "Internet", "Telefone",
     "Gás", "Condomínio", "Outros",
 }
+
+# Item especial da tabela: guarda as metas do usuário (uma linha por usuário).
+# Todo expenseId que começa com este prefixo NÃO é uma despesa.
+GOALS_SORT_KEY = "META#goals"
+RESERVED_PREFIX = "META#"
+
 HEADERS = {
     "Content-Type": "application/json; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Headers": "Content-Type,Authorization",
-    "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
+    "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
 }
 
 
@@ -36,6 +42,52 @@ def response(status, body):
     }
 
 
+def _is_goals_route(event):
+    resource = event.get("resource") or event.get("path") or ""
+    return resource.rstrip("/").endswith("/goals")
+
+
+def handle_goals(event, user_id, method):
+    """GET /goals e PUT /goals: o item META#goals do usuário."""
+    if method == "GET":
+        found = table.get_item(
+            Key={"userId": user_id, "expenseId": GOALS_SORT_KEY}
+        ).get("Item") or {}
+        return response(200, {"metas": found.get("metas", {})})
+
+    if method == "PUT":
+        try:
+            data = json.loads(event.get("body") or "{}", parse_float=Decimal)
+        except json.JSONDecodeError:
+            return response(400, {"erro": "Corpo JSON inválido."})
+
+        metas_in = data.get("metas")
+        if not isinstance(metas_in, dict):
+            return response(400, {"erro": "Informe o objeto 'metas'."})
+
+        metas = {}
+        for categoria, valor in metas_in.items():
+            if categoria not in ALLOWED_CATEGORIES:
+                return response(400, {"erro": f"Categoria inválida: {categoria}."})
+            try:
+                numero = Decimal(str(valor))
+            except (InvalidOperation, ValueError):
+                return response(400, {"erro": f"Valor inválido para {categoria}."})
+            if not numero.is_finite() or numero <= 0:
+                return response(400, {"erro": f"A meta de {categoria} deve ser maior que zero."})
+            metas[categoria] = numero
+
+        table.put_item(Item={
+            "userId": user_id,
+            "expenseId": GOALS_SORT_KEY,
+            "metas": metas,
+            "atualizadoEm": int(time.time()),
+        })
+        return response(200, {"metas": metas})
+
+    return response(405, {"erro": "Método não permitido."})
+
+
 def lambda_handler(event, context):
     # O Cognito Authorizer valida o JWT antes de a Lambda ser executada.
     claims = (
@@ -49,6 +101,9 @@ def lambda_handler(event, context):
 
     method = event.get("httpMethod", "").upper()
 
+    if _is_goals_route(event):
+        return handle_goals(event, user_id, method)
+
     if method == "GET":
         result = table.query(
             KeyConditionExpression=Key("userId").eq(user_id)
@@ -60,6 +115,11 @@ def lambda_handler(event, context):
                 ExclusiveStartKey=result["LastEvaluatedKey"],
             )
             items.extend(result.get("Items", []))
+        # O item META#goals fica na mesma partição, mas não é despesa.
+        items = [
+            item for item in items
+            if not str(item.get("expenseId", "")).startswith(RESERVED_PREFIX)
+        ]
         items.sort(key=lambda item: item.get("criadoEm", 0), reverse=True)
         return response(200, {"despesas": items})
 
@@ -107,6 +167,9 @@ def lambda_handler(event, context):
         expense_id = path_params.get("id")
         if not expense_id:
             return response(400, {"erro": "Identificador da despesa não informado."})
+        if expense_id.startswith(RESERVED_PREFIX):
+            # Impede apagar o item de metas pela rota de despesas.
+            return response(404, {"erro": "Despesa não encontrada."})
 
         # A chave composta garante que só seja excluída despesa pertencente ao usuário.
         result = table.delete_item(

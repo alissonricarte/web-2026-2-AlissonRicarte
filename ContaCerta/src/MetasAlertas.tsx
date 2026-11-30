@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CATEGORIAS, type Categoria, type Despesa } from "./DespesasApi";
 import SeletorMes, { nomePeriodo } from "./SeletorMes";
 
@@ -144,47 +144,119 @@ export function montarContextoAssistente(despesas: Despesa[], metas: Metas, aler
 }
 
 /* =========================================================
-   METAS: armazenadas no navegador, uma por categoria e por usuário
+   METAS: salvas na conta (DynamoDB), uma por categoria e por usuário
 ========================================================= */
 
-export function useMetas(email: string | null) {
-    const chave = email ? `contacerta:metas:${email.toLowerCase()}` : null;
+const API_METAS = "https://api.alisson.feliz.web.ufersa.dev.br/goals";
+
+/** Lê as metas que ficavam só no navegador (versão antiga), para migrá-las uma vez. */
+function lerMetasLocais(email: string): Metas {
+    try {
+        const bruto = localStorage.getItem(`contacerta:metas:${email.toLowerCase()}`);
+        return bruto ? (JSON.parse(bruto) as Metas) : {};
+    } catch {
+        return {};
+    }
+}
+
+export function useMetas(obterToken: () => Promise<string | null>, email: string | null) {
     const [metas, setMetas] = useState<Metas>({});
+    const [erro, setErro] = useState("");
+    const metasRef = useRef<Metas>({});
 
-    useEffect(() => {
-        if (!chave) {
-            setMetas({});
-            return;
-        }
-        try {
-            const bruto = localStorage.getItem(chave);
-            setMetas(bruto ? (JSON.parse(bruto) as Metas) : {});
-        } catch {
-            setMetas({});
-        }
-    }, [chave]);
+    const requisicao = useCallback(
+        async (init: RequestInit = {}) => {
+            const token = await obterToken();
+            if (!token) throw new Error("Sessão expirada. Entre novamente na sua conta.");
 
-    const definirMeta = useCallback(
-        (categoria: Categoria, valor: number | null) => {
-            setMetas((atual) => {
-                const novo = { ...atual };
-                if (valor === null) delete novo[categoria];
-                else novo[categoria] = valor;
+            let resposta: Response;
+            try {
+                resposta = await fetch(API_METAS, {
+                    ...init,
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: token,
+                        ...init.headers,
+                    },
+                });
+            } catch {
+                throw new Error("Não foi possível conectar à API de metas.");
+            }
 
-                if (chave) {
-                    try {
-                        localStorage.setItem(chave, JSON.stringify(novo));
-                    } catch {
-                        // sem armazenamento disponível: a meta vale só nesta sessão
-                    }
-                }
-                return novo;
-            });
+            const dados = await resposta.json().catch(() => ({}));
+            if (!resposta.ok) throw new Error(dados.erro ?? `Erro na API (${resposta.status}).`);
+            return dados;
         },
-        [chave]
+        [obterToken]
     );
 
-    return { metas, definirMeta };
+    // Carrega as metas da conta quando o usuário entra (e limpa quando sai).
+    useEffect(() => {
+        if (!email) {
+            metasRef.current = {};
+            setMetas({});
+            setErro("");
+            return;
+        }
+
+        let cancelado = false;
+
+        (async () => {
+            try {
+                setErro("");
+                const dados = await requisicao();
+                if (cancelado) return;
+
+                let carregadas: Metas = dados.metas ?? {};
+
+                // Primeira vez com a API: sobe para a conta as metas antigas do navegador.
+                if (Object.keys(carregadas).length === 0) {
+                    const locais = lerMetasLocais(email);
+                    if (Object.keys(locais).length > 0) {
+                        await requisicao({ method: "PUT", body: JSON.stringify({ metas: locais }) });
+                        carregadas = locais;
+                    }
+                }
+
+                if (cancelado) return;
+                metasRef.current = carregadas;
+                setMetas(carregadas);
+            } catch (e) {
+                if (!cancelado) {
+                    setErro(e instanceof Error ? e.message : "Não foi possível carregar as metas.");
+                }
+            }
+        })();
+
+        return () => {
+            cancelado = true;
+        };
+    }, [email, requisicao]);
+
+    const definirMeta = useCallback(
+        async (categoria: Categoria, valor: number | null) => {
+            const anterior = metasRef.current;
+            const novo = { ...anterior };
+            if (valor === null) delete novo[categoria];
+            else novo[categoria] = valor;
+
+            // Atualiza a tela na hora e desfaz se a API recusar.
+            metasRef.current = novo;
+            setMetas(novo);
+            setErro("");
+
+            try {
+                await requisicao({ method: "PUT", body: JSON.stringify({ metas: novo }) });
+            } catch (e) {
+                metasRef.current = anterior;
+                setMetas(anterior);
+                setErro(e instanceof Error ? e.message : "Não foi possível salvar a meta.");
+            }
+        },
+        [requisicao]
+    );
+
+    return { metas, erro, definirMeta };
 }
 
 /* =========================================================
@@ -195,10 +267,11 @@ interface PaginaMetasProps {
     despesas: Despesa[];
     carregando: boolean;
     metas: Metas;
+    erro?: string;
     definirMeta: (categoria: Categoria, valor: number | null) => void;
 }
 
-export function PaginaMetas({ despesas, carregando, metas, definirMeta }: PaginaMetasProps) {
+export function PaginaMetas({ despesas, carregando, metas, erro, definirMeta }: PaginaMetasProps) {
     const [periodoEscolhido, setPeriodoEscolhido] = useState<string | null>(null);
     const periodo = periodoEscolhido ?? periodoReferencia(despesas);
 
@@ -225,6 +298,8 @@ export function PaginaMetas({ despesas, carregando, metas, definirMeta }: Pagina
                 </div>
             </div>
 
+            {erro && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{erro}</p>}
+
             {carregando && despesas.length === 0 && (
                 <p className="mt-6 text-sm text-slate-500">Carregando despesas...</p>
             )}
@@ -243,7 +318,7 @@ export function PaginaMetas({ despesas, carregando, metas, definirMeta }: Pagina
             </div>
 
             <p className="mt-6 text-xs text-slate-400">
-                As metas ficam salvas neste navegador, na sua conta.
+                As metas ficam salvas na sua conta e aparecem em qualquer navegador.
             </p>
         </div>
     );
