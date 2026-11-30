@@ -123,7 +123,7 @@ Resources:
             Path: /agent
             Method: get
 
-    ExpensesFunction:
+  ExpensesFunction:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: expenses/
