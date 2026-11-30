@@ -181,6 +181,6 @@ Outputs:
   ExpensesApiUrl:
     Description: URL da API de despesas
     Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/expenses"
-    GoalsApiUrl:
+  GoalsApiUrl:
     Description: URL da API de metas (GET e PUT)
     Value: !Sub "https://${ProfileApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/goals"
